@@ -143,7 +143,7 @@ h1 {
 }
 
 .sections {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .group-sections {
@@ -214,6 +214,13 @@ button.secondary {
     box-shadow: none;
 }
 
+button.secondary-block {
+    margin-top: 8px;
+    background: linear-gradient(135deg, #ffb020, #ff8a3d);
+    color: #2a1800;
+    box-shadow: none;
+}
+
 button.cancel {
     margin-top: 8px;
     background: linear-gradient(135deg, #ff6b6b, #ff5ea8);
@@ -221,7 +228,26 @@ button.cancel {
 }
 
 .group-filter {
+    margin-bottom: 0;
+}
+
+.filter-row {
     margin-bottom: 14px;
+}
+
+.archive-title {
+    margin: 18px 0 10px;
+    font-size: 16px;
+}
+
+.chat-actions {
+    display: grid;
+    gap: 8px;
+    margin: 8px 0 4px;
+}
+
+.setting-row .secondary {
+    flex: none;
 }
 
 .card {
@@ -247,6 +273,7 @@ button.cancel {
 .card-reminder::before { background: linear-gradient(#ff6b6b, #ff5ea8); }
 .card-fund::before { background: linear-gradient(#12b8a6, #3dd6c5); }
 .card-reel::before { background: linear-gradient(#7c5cff, #4da3ff); }
+.card-chat::before { background: linear-gradient(#ffb020, #ff8a3d); }
 
 .card.inactive { opacity: 0.72; }
 

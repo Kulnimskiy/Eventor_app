@@ -10,12 +10,15 @@ if (tg) {
 const state = {
     me: null,
     groups: [],
+    archivedGroups: [],
+    allGroups: [],
     group: null,
     section: "reminders",
     tab: "incoming",
     groupFilter: "all",
     screen: "home",
     selected: null,
+    notificationDraft: null,
     reels: [],
     error: "",
     notice: "",
@@ -79,6 +82,24 @@ function moscowDeadline(value) {
     return `${value}:00+03:00`;
 }
 
+function moscowDateTimeLocal(date) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Moscow",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+    }).formatToParts(date);
+    const value = (type) => parts.find((part) => part.type === type).value;
+    return `${value("year")}-${value("month")}-${value("day")}T${value("hour")}:${value("minute")}`;
+}
+
+function repeatDeadlineValue() {
+    return moscowDateTimeLocal(new Date(Date.now() + 30 * 60 * 1000));
+}
+
 function setHeader(title, subtitle = "") {
     titleEl.textContent = title;
     subtitleEl.textContent = subtitle;
@@ -91,7 +112,17 @@ function showError(message) {
 }
 
 function groupByTelegramId(telegramId) {
-    return state.groups.find((group) => String(group.telegram_id) === String(telegramId));
+    return state.allGroups.find((group) => String(group.telegram_id) === String(telegramId));
+}
+
+async function loadGroups() {
+    state.allGroups = await api("/groups/all");
+    state.groups = state.allGroups.filter((group) => !group.archived);
+    state.archivedGroups = state.allGroups.filter((group) => group.archived);
+    if (state.groupFilter !== "all" && state.groupFilter !== "personal") {
+        const stillVisible = state.groups.some((group) => String(group.id) === String(state.groupFilter));
+        if (!stillVisible) state.groupFilter = "all";
+    }
 }
 
 async function bootstrap() {
@@ -101,7 +132,7 @@ async function bootstrap() {
     }
     try {
         state.me = await api("/me");
-        state.groups = await api("/groups");
+        await loadGroups();
         const param = startParam();
         if (param.startsWith("group_")) {
             const group = groupByTelegramId(param.replace("group_", ""));
@@ -124,6 +155,7 @@ async function render() {
     if (state.screen === "reel") return renderReel();
     if (state.screen === "create-notification") return renderCreateNotification();
     if (state.screen === "create-fundraising") return renderCreateFundraising();
+    if (state.screen === "chat") return renderChat();
 }
 
 function groupFilterSelect(includePersonal = false) {
@@ -136,7 +168,9 @@ function groupFilterSelect(includePersonal = false) {
     options.push(...state.groups.map((group) =>
         `<option value="${group.id}" ${String(state.groupFilter) === String(group.id) ? "selected" : ""}>${escapeHtml(group.name)}</option>`
     ));
-    return `<select id="groupFilter" class="group-filter">${options.join("")}</select>`;
+    return `<div class="filter-row">
+        <select id="groupFilter" class="group-filter">${options.join("")}</select>
+    </div>`;
 }
 
 async function renderHome() {
@@ -148,7 +182,7 @@ async function renderHome() {
 
     const sections = inGroup
         ? [["reminders", "Напоминания"], ["funds", "Сборы"], ["reels", "Рилсы"], ["members", "Участники"]]
-        : [["reminders", "Напоминания"], ["funds", "Сборы"], ["reels", "Рилсы"]];
+        : [["reminders", "Напоминания"], ["funds", "Сборы"], ["reels", "Рилсы"], ["chats", "Беседы"]];
 
     let body = "";
     if (state.error) body += `<p class="error">${escapeHtml(state.error)}</p>`;
@@ -167,7 +201,7 @@ async function renderHome() {
         </div>`;
     }
 
-    if (!inGroup && state.section !== "members" && state.section !== "reels") {
+    if (!inGroup && state.section !== "members" && state.section !== "reels" && state.section !== "chats") {
         body += groupFilterSelect();
     }
 
@@ -195,6 +229,8 @@ async function renderHome() {
             const reels = await api(`/reels${reelQuery()}`);
             state.reels = reels;
             body += reels.length ? reels.map(reelCard).join("") : `<p class="empty">Отправленных рилсов пока нет</p>`;
+        } else if (state.section === "chats") {
+            body += renderChatList();
         } else {
             const params = new URLSearchParams();
             if (!inGroup) params.set("role", state.tab === "outgoing" ? "outgoing" : "incoming");
@@ -244,6 +280,24 @@ function reelCard(item) {
     </article>`;
 }
 
+function chatCard(group) {
+    return `<article class="card card-chat ${group.archived ? "inactive" : ""}" data-chat="${group.id}">
+        <div class="card-header">
+            <span class="card-title">${escapeHtml(group.name || "Беседа")}</span>
+            ${group.archived ? `<span class="badge muted">архив</span>` : ""}
+        </div>
+        <div class="meta">${(group.users || []).length} участников</div>
+    </article>`;
+}
+
+function renderChatList() {
+    const active = state.groups.map(chatCard).join("") || `<p class="empty">Бесед пока нет</p>`;
+    const archived = state.archivedGroups.length
+        ? `<h2 class="archive-title">Архив</h2>${state.archivedGroups.map(chatCard).join("")}`
+        : "";
+    return active + archived;
+}
+
 function fundCard(item) {
     const progress = item.participant_count ? Math.round((item.paid_count / item.participant_count) * 100) : 0;
     return `<article class="card card-fund ${item.active ? "" : "inactive"}" data-fundraising="${item.id}">
@@ -279,6 +333,9 @@ function bindHome() {
             render();
         };
     }
+    appEl.querySelectorAll("[data-chat]").forEach((card) => {
+        card.onclick = () => openChat(card.dataset.chat);
+    });
     appEl.querySelectorAll("[data-notification]").forEach((card) => {
         card.onclick = () => openNotification(card.dataset.notification);
     });
@@ -290,7 +347,11 @@ function bindHome() {
     });
     const newReminder = document.getElementById("newReminder");
     const newFund = document.getElementById("newFund");
-    if (newReminder) newReminder.onclick = () => { state.screen = "create-notification"; render(); };
+    if (newReminder) newReminder.onclick = () => {
+        state.notificationDraft = null;
+        state.screen = "create-notification";
+        render();
+    };
     if (newFund) newFund.onclick = () => { state.screen = "create-fundraising"; render(); };
 }
 
@@ -303,6 +364,12 @@ async function openNotification(id) {
 async function openFundraising(id) {
     state.selected = await api(`/fundraisings/${id}`);
     state.screen = "fundraising";
+    render();
+}
+
+async function openChat(id) {
+    state.selected = await api(`/groups/${id}`);
+    state.screen = "chat";
     render();
 }
 
@@ -363,6 +430,7 @@ function renderNotification() {
         </div>
         ${item.can_mark_done ? `<button id="doneBtn">Готово</button>` : ""}
         ${item.can_cancel ? `<button id="cancelBtn" class="cancel">Отменить</button>` : ""}
+        <button id="repeatBtn" class="secondary-block">Повторить</button>
         ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
     `;
     const doneBtn = document.getElementById("doneBtn");
@@ -389,6 +457,18 @@ function renderNotification() {
             }
         };
     }
+    document.getElementById("repeatBtn").onclick = () => {
+        state.notificationDraft = {
+            type: item.type,
+            group_id: item.to_group_id,
+            to_user_id: item.to_user_id,
+            to_user_name: item.to_user_name,
+            message: item.message,
+        };
+        state.screen = "create-notification";
+        state.error = "";
+        render();
+    };
 }
 
 function renderFundraising() {
@@ -444,16 +524,25 @@ function personalRecipientUsers() {
 }
 
 function renderCreateNotification() {
-    setHeader("Новое напоминание");
+    const draft = state.notificationDraft;
+    setHeader(draft ? "Повторить напоминание" : "Новое напоминание");
     const lockedGroup = state.group;
-    const groupOptions = state.groups.map((group) =>
-        `<option value="${group.id}" ${lockedGroup && lockedGroup.id === group.id ? "selected" : ""}>${escapeHtml(group.name)}</option>`
+    const groupsForSelect = [...state.groups];
+    if (draft?.group_id && !groupsForSelect.some((group) => String(group.id) === String(draft.group_id))) {
+        const archivedGroup = state.allGroups.find((group) => String(group.id) === String(draft.group_id));
+        if (archivedGroup) groupsForSelect.push(archivedGroup);
+    }
+    const selectedGroupIdValue = lockedGroup
+        ? String(lockedGroup.id)
+        : (draft?.group_id ? String(draft.group_id) : "");
+    const groupOptions = groupsForSelect.map((group) =>
+        `<option value="${group.id}" ${selectedGroupIdValue === String(group.id) ? "selected" : ""}>${escapeHtml(group.name)}</option>`
     ).join("");
     appEl.innerHTML = `<div class="panel">
         <label>Тип</label>
         <select id="notifType">
-            <option value="PERSONAL">Личное</option>
-            <option value="GROUP">В беседу</option>
+            <option value="PERSONAL" ${!draft || draft.type === "PERSONAL" ? "selected" : ""}>Личное</option>
+            <option value="GROUP" ${draft?.type === "GROUP" ? "selected" : ""}>В беседу</option>
         </select>
         <div id="notifGroupWrap" class="hidden">
             <label>Беседа</label>
@@ -462,9 +551,9 @@ function renderCreateNotification() {
         <label>Кому</label>
         <select id="notifUser"></select>
         <label>Текст</label>
-        <textarea id="notifMessage" placeholder="О чем напомнить"></textarea>
+        <textarea id="notifMessage" placeholder="О чем напомнить">${escapeHtml(draft?.message || "")}</textarea>
         <label>Дата и время</label>
-        <input id="notifDeadline" type="datetime-local"/>
+        <input id="notifDeadline" type="datetime-local" value="${draft ? repeatDeadlineValue() : ""}"/>
         <div class="actions"><button id="saveNotif">Создать</button></div>
         ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
     </div>`;
@@ -476,10 +565,19 @@ function renderCreateNotification() {
         const isPersonal = typeSelect.value === "PERSONAL";
         const users = isPersonal
             ? personalRecipientUsers()
-            : (state.groups.find((item) => String(item.id) === selectedGroupId())?.users || []);
-        document.getElementById("notifUser").innerHTML = users.map((user) =>
-            `<option value="${user.id}" ${state.me && user.id === state.me.id ? "selected" : ""}>${escapeHtml(user.first_name || "Участник")}${state.me && user.id === state.me.id ? " (это вы)" : ""}</option>`
-        ).join("");
+            : (
+                groupsForSelect.find((item) => String(item.id) === selectedGroupId())?.users
+                || state.groups.find((item) => String(item.id) === selectedGroupId())?.users
+                || []
+            );
+        const selectedUserId = draft?.to_user_id;
+        const options = users.map((user) =>
+            `<option value="${user.id}" ${selectedUserId ? (String(user.id) === String(selectedUserId) ? "selected" : "") : (state.me && user.id === state.me.id ? "selected" : "")}>${escapeHtml(user.first_name || "Участник")}${state.me && user.id === state.me.id ? " (это вы)" : ""}</option>`
+        );
+        if (selectedUserId && !users.some((user) => String(user.id) === String(selectedUserId))) {
+            options.unshift(`<option value="${selectedUserId}" selected>${escapeHtml(draft.to_user_name || "Участник")}</option>`);
+        }
+        document.getElementById("notifUser").innerHTML = options.join("");
     };
     const syncTypeFields = () => {
         const isGroup = typeSelect.value === "GROUP";
@@ -503,6 +601,7 @@ function renderCreateNotification() {
                     deadline: moscowDeadline(deadline),
                 }),
             });
+            state.notificationDraft = null;
             state.screen = "home";
             state.section = "reminders";
             state.error = "";
@@ -565,9 +664,113 @@ function renderCreateFundraising() {
     };
 }
 
+function settingRow(id, label, enabled, canManage) {
+    return `<div class="person setting-row">
+        <span>${escapeHtml(label)}</span>
+        ${canManage
+            ? `<button class="secondary" data-setting="${id}">${enabled ? "Выключить" : "Включить"}</button>`
+            : `<span class="badge ${enabled ? "ok" : "muted"}">${enabled ? "вкл" : "выкл"}</span>`}
+    </div>`;
+}
+
+function renderChat() {
+    const group = state.selected;
+    setHeader(group.name || "Беседа", group.archived ? "В архиве" : "Настройки беседы");
+    appEl.innerHTML = `
+        <div class="card card-chat">
+            <p class="card-title">${escapeHtml(group.name || "Беседа")}</p>
+            <p class="meta">${(group.users || []).length} участников</p>
+        </div>
+        <div class="stack chat-actions">
+            <button id="randomReelBtn">Случайный рилс</button>
+            <button id="jokeBtn">Отправить шутку</button>
+            <button id="archiveChatBtn" class="${group.archived ? "" : "cancel"}">${group.archived ? "Вернуть из архива" : "В архив"}</button>
+        </div>
+        <h2 class="archive-title">Настройки</h2>
+        ${settingRow("interactive_mode", "Интерактивный режим", group.interactive_mode, group.can_manage)}
+        ${settingRow("daily_jokes", "Ежедневные шутки", group.daily_jokes, group.can_manage)}
+        ${settingRow("daily_messages", "Ежедневные сообщения", group.daily_messages, group.can_manage)}
+        ${group.can_manage ? "" : `<p class="muted">Менять настройки могут только администраторы беседы.</p>`}
+        ${state.notice ? `<p class="notice">${escapeHtml(state.notice)}</p>` : ""}
+        ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
+    `;
+    state.notice = "";
+    document.getElementById("randomReelBtn").onclick = async () => {
+        try {
+            await api(`/groups/${group.id}/random-reel`, { method: "POST" });
+            state.error = "";
+            state.notice = "Случайный рилс отправляется";
+            render();
+        } catch (error) {
+            showError(error.message);
+        }
+    };
+    document.getElementById("jokeBtn").onclick = async () => {
+        try {
+            await api(`/groups/${group.id}/joke`, { method: "POST" });
+            state.error = "";
+            state.notice = "Шутка отправлена";
+            render();
+        } catch (error) {
+            showError(error.message);
+        }
+    };
+    document.getElementById("archiveChatBtn").onclick = () => (
+        group.archived ? unarchiveGroup(group.id) : archiveGroup(group.id)
+    );
+    appEl.querySelectorAll("[data-setting]").forEach((button) => {
+        button.onclick = async () => {
+            const field = button.dataset.setting;
+            try {
+                state.selected = await api(`/groups/${group.id}/settings`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ [field]: !group[field] }),
+                });
+                state.error = "";
+                state.notice = "Настройки сохранены";
+                render();
+            } catch (error) {
+                showError(error.message);
+            }
+        };
+    });
+}
+
+async function archiveGroup(groupId) {
+    try {
+        state.selected = await api(`/groups/${groupId}/archive`, { method: "POST" });
+        await loadGroups();
+        if (state.group && String(state.group.id) === String(groupId)) {
+            state.group = null;
+        }
+        state.screen = "chat";
+        state.section = "chats";
+        state.error = "";
+        state.notice = "Беседа скрыта из фильтров";
+        render();
+    } catch (error) {
+        showError(error.message);
+    }
+}
+
+async function unarchiveGroup(groupId) {
+    try {
+        state.selected = await api(`/groups/${groupId}/unarchive`, { method: "POST" });
+        await loadGroups();
+        state.screen = "chat";
+        state.section = "chats";
+        state.error = "";
+        state.notice = "Беседа снова в фильтрах";
+        render();
+    } catch (error) {
+        showError(error.message);
+    }
+}
+
 backBtn.onclick = () => {
     state.screen = "home";
     state.selected = null;
+    state.notificationDraft = null;
     state.error = "";
     state.notice = "";
     render();
