@@ -14,9 +14,12 @@ const state = {
     section: "reminders",
     tab: "incoming",
     groupFilter: "all",
+    groupsExpanded: false,
     screen: "home",
     selected: null,
+    reels: [],
     error: "",
+    notice: "",
 };
 
 const appEl = document.getElementById("app");
@@ -119,8 +122,25 @@ async function render() {
     if (state.screen === "home") return renderHome();
     if (state.screen === "notification") return renderNotification();
     if (state.screen === "fundraising") return renderFundraising();
+    if (state.screen === "reel") return renderReel();
     if (state.screen === "create-notification") return renderCreateNotification();
     if (state.screen === "create-fundraising") return renderCreateFundraising();
+}
+
+function groupFilterChips(includePersonal = false) {
+    const chips = [
+        `<button class="chip ${state.groupFilter === "all" ? "active" : ""}" data-group="all">Все беседы</button>`,
+    ];
+    if (includePersonal) {
+        chips.push(`<button class="chip ${state.groupFilter === "personal" ? "active" : ""}" data-group="personal">Личный чат</button>`);
+    }
+    chips.push(...state.groups.map((group) =>
+        `<button class="chip ${String(state.groupFilter) === String(group.id) ? "active" : ""}" data-group="${group.id}">${escapeHtml(group.name)}</button>`
+    ));
+    return `<div class="chips-block">
+        <div class="chips ${state.groupsExpanded ? "" : "collapsed"}" id="groupChips">${chips.join("")}</div>
+        <button type="button" class="chips-toggle hidden" id="groupsToggle">${state.groupsExpanded ? "Свернуть" : "Ещё"}</button>
+    </div>`;
 }
 
 async function renderHome() {
@@ -136,7 +156,9 @@ async function renderHome() {
 
     let body = "";
     if (state.error) body += `<p class="error">${escapeHtml(state.error)}</p>`;
+    if (state.notice) body += `<p class="notice">${escapeHtml(state.notice)}</p>`;
     state.error = "";
+    state.notice = "";
 
     body += `<div class="tabs sections ${inGroup ? "group-sections" : ""}">${sections.map(([id, label]) =>
         `<button class="tab ${state.section === id ? "active" : ""}" data-section="${id}">${label}</button>`
@@ -150,12 +172,7 @@ async function renderHome() {
     }
 
     if (!inGroup && state.section !== "members" && state.section !== "reels") {
-        body += `<div class="chips">
-            <button class="chip ${state.groupFilter === "all" ? "active" : ""}" data-group="all">Все беседы</button>
-            ${state.groups.map((group) =>
-                `<button class="chip ${String(state.groupFilter) === String(group.id) ? "active" : ""}" data-group="${group.id}">${escapeHtml(group.name)}</button>`
-            ).join("")}
-        </div>`;
+        body += groupFilterChips();
     }
 
     if (state.section === "reminders") {
@@ -166,13 +183,7 @@ async function renderHome() {
     }
 
     if (!inGroup && state.section === "reels") {
-        body += `<div class="chips">
-            <button class="chip ${state.groupFilter === "all" ? "active" : ""}" data-group="all">Все беседы</button>
-            <button class="chip ${state.groupFilter === "personal" ? "active" : ""}" data-group="personal">Личный чат</button>
-            ${state.groups.map((group) =>
-                `<button class="chip ${String(state.groupFilter) === String(group.id) ? "active" : ""}" data-group="${group.id}">${escapeHtml(group.name)}</button>`
-            ).join("")}
-        </div>`;
+        body += groupFilterChips(true);
     }
 
     try {
@@ -186,6 +197,7 @@ async function renderHome() {
             body += funds.length ? funds.map(fundCard).join("") : `<p class="empty">Сборов пока нет</p>`;
         } else if (state.section === "reels") {
             const reels = await api(`/reels${reelQuery()}`);
+            state.reels = reels;
             body += reels.length ? reels.map(reelCard).join("") : `<p class="empty">Отправленных рилсов пока нет</p>`;
         } else {
             const params = new URLSearchParams();
@@ -227,9 +239,9 @@ function notificationCard(item) {
 }
 
 function reelCard(item) {
-    return `<article class="card card-reel">
+    return `<article class="card card-reel" data-reel="${item.id}">
         <div class="card-header">
-            <a class="card-title reel-link" href="${escapeHtml(item.url)}" data-reel-url="${escapeHtml(item.url)}">${escapeHtml(item.url)}</a>
+            <span class="card-title reel-link">${escapeHtml(item.url)}</span>
         </div>
         <div class="meta">${escapeHtml(item.user_name || "Участник")} · ${escapeHtml(item.group_name || "Личный чат")}</div>
         <div class="meta">${formatDate(item.sent_at)}</div>
@@ -276,14 +288,10 @@ function bindHome() {
     appEl.querySelectorAll("[data-fundraising]").forEach((card) => {
         card.onclick = () => openFundraising(card.dataset.fundraising);
     });
-    appEl.querySelectorAll("[data-reel-url]").forEach((link) => {
-        link.onclick = (event) => {
-            event.preventDefault();
-            const url = link.dataset.reelUrl;
-            if (tg?.openLink) tg.openLink(url);
-            else window.open(url, "_blank", "noopener");
-        };
+    appEl.querySelectorAll("[data-reel]").forEach((card) => {
+        card.onclick = () => openReel(card.dataset.reel);
     });
+    bindGroupChipsCollapse();
     const newReminder = document.getElementById("newReminder");
     const newFund = document.getElementById("newFund");
     if (newReminder) newReminder.onclick = () => { state.screen = "create-notification"; render(); };
@@ -300,6 +308,63 @@ async function openFundraising(id) {
     state.selected = await api(`/fundraisings/${id}`);
     state.screen = "fundraising";
     render();
+}
+
+function bindGroupChipsCollapse() {
+    const chips = document.getElementById("groupChips");
+    const toggle = document.getElementById("groupsToggle");
+    if (!chips || !toggle) return;
+    const overflowing = chips.scrollHeight > chips.clientHeight + 2;
+    toggle.classList.toggle("hidden", !overflowing && !state.groupsExpanded);
+    toggle.onclick = () => {
+        state.groupsExpanded = !state.groupsExpanded;
+        render();
+    };
+}
+
+async function openReel(id) {
+    const cached = state.reels.find((item) => String(item.id) === String(id));
+    state.selected = cached || await api(`/reels/${id}`);
+    state.screen = "reel";
+    render();
+}
+
+function openReelUrl(url) {
+    if (tg?.openLink) tg.openLink(url);
+    else window.open(url, "_blank", "noopener");
+}
+
+function renderReel() {
+    const item = state.selected;
+    setHeader("Рилс", item.group_name || "Личный чат");
+    appEl.innerHTML = `
+        <div class="card card-reel">
+            <p><a class="card-title reel-link" href="${escapeHtml(item.url)}" id="reelOpenLink">${escapeHtml(item.url)}</a></p>
+            <p class="meta">${escapeHtml(item.user_name || "Участник")} · ${escapeHtml(item.group_name || "Личный чат")}</p>
+            <p class="meta">${formatDate(item.sent_at)}</p>
+        </div>
+        <button id="resendReel">Отправить снова</button>
+        ${state.notice ? `<p class="notice">${escapeHtml(state.notice)}</p>` : ""}
+        ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
+    `;
+    state.notice = "";
+    const link = document.getElementById("reelOpenLink");
+    if (link) {
+        link.onclick = (event) => {
+            event.preventDefault();
+            openReelUrl(item.url);
+        };
+    }
+    document.getElementById("resendReel").onclick = async () => {
+        try {
+            await api(`/reels/${item.id}/resend`, { method: "POST" });
+            state.error = "";
+            state.notice = "Рилс отправляется снова";
+            render();
+        } catch (error) {
+            showError(error.message);
+        }
+    };
 }
 
 function renderNotification() {
@@ -363,6 +428,24 @@ function renderFundraising() {
     });
 }
 
+function personalRecipientUsers() {
+    const seen = new Set();
+    const users = [];
+    const sourceGroups = state.group ? [state.group] : state.groups;
+    if (state.me) {
+        users.push(state.me);
+        seen.add(state.me.id);
+    }
+    for (const group of sourceGroups) {
+        for (const user of group.users || []) {
+            if (seen.has(user.id) || !user.has_started) continue;
+            users.push(user);
+            seen.add(user.id);
+        }
+    }
+    return users;
+}
+
 function renderCreateNotification() {
     setHeader("Новое напоминание");
     const lockedGroup = state.group;
@@ -375,7 +458,10 @@ function renderCreateNotification() {
             <option value="PERSONAL">Личное</option>
             <option value="GROUP">В беседу</option>
         </select>
-        ${lockedGroup ? "" : `<label>Беседа</label><select id="notifGroup">${groupOptions}</select>`}
+        <div id="notifGroupWrap" class="hidden">
+            <label>Беседа</label>
+            <select id="notifGroup">${groupOptions}</select>
+        </div>
         <label>Кому</label>
         <select id="notifUser"></select>
         <label>Текст</label>
@@ -385,25 +471,36 @@ function renderCreateNotification() {
         <div class="actions"><button id="saveNotif">Создать</button></div>
         ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
     </div>`;
+    const typeSelect = document.getElementById("notifType");
+    const groupWrap = document.getElementById("notifGroupWrap");
     const groupSelect = document.getElementById("notifGroup");
     const selectedGroupId = () => lockedGroup ? String(lockedGroup.id) : groupSelect.value;
     const fillUsers = () => {
-        const group = state.groups.find((item) => String(item.id) === selectedGroupId());
-        const users = group?.users || [];
+        const isPersonal = typeSelect.value === "PERSONAL";
+        const users = isPersonal
+            ? personalRecipientUsers()
+            : (state.groups.find((item) => String(item.id) === selectedGroupId())?.users || []);
         document.getElementById("notifUser").innerHTML = users.map((user) =>
             `<option value="${user.id}" ${state.me && user.id === state.me.id ? "selected" : ""}>${escapeHtml(user.first_name || "Участник")}${state.me && user.id === state.me.id ? " (это вы)" : ""}</option>`
         ).join("");
     };
+    const syncTypeFields = () => {
+        const isGroup = typeSelect.value === "GROUP";
+        groupWrap.classList.toggle("hidden", !isGroup || Boolean(lockedGroup));
+        fillUsers();
+    };
+    typeSelect.onchange = syncTypeFields;
     if (groupSelect) groupSelect.onchange = fillUsers;
-    fillUsers();
+    syncTypeFields();
     document.getElementById("saveNotif").onclick = async () => {
         try {
             const deadline = document.getElementById("notifDeadline").value;
+            const type = typeSelect.value;
             await api("/notifications", {
                 method: "POST",
                 body: JSON.stringify({
-                    type: document.getElementById("notifType").value,
-                    group_id: Number(selectedGroupId()),
+                    type,
+                    group_id: type === "GROUP" ? Number(selectedGroupId()) : null,
                     to_user_id: Number(document.getElementById("notifUser").value),
                     message: document.getElementById("notifMessage").value,
                     deadline: moscowDeadline(deadline),
@@ -475,6 +572,7 @@ backBtn.onclick = () => {
     state.screen = "home";
     state.selected = null;
     state.error = "";
+    state.notice = "";
     render();
 };
 
