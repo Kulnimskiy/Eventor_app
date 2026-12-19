@@ -14,7 +14,6 @@ const state = {
     section: "reminders",
     tab: "incoming",
     groupFilter: "all",
-    groupsExpanded: false,
     screen: "home",
     selected: null,
     reels: [],
@@ -127,20 +126,17 @@ async function render() {
     if (state.screen === "create-fundraising") return renderCreateFundraising();
 }
 
-function groupFilterChips(includePersonal = false) {
-    const chips = [
-        `<button class="chip ${state.groupFilter === "all" ? "active" : ""}" data-group="all">Все беседы</button>`,
+function groupFilterSelect(includePersonal = false) {
+    const options = [
+        `<option value="all" ${state.groupFilter === "all" ? "selected" : ""}>Все чаты</option>`,
     ];
     if (includePersonal) {
-        chips.push(`<button class="chip ${state.groupFilter === "personal" ? "active" : ""}" data-group="personal">Личный чат</button>`);
+        options.push(`<option value="personal" ${state.groupFilter === "personal" ? "selected" : ""}>Личный чат</option>`);
     }
-    chips.push(...state.groups.map((group) =>
-        `<button class="chip ${String(state.groupFilter) === String(group.id) ? "active" : ""}" data-group="${group.id}">${escapeHtml(group.name)}</button>`
+    options.push(...state.groups.map((group) =>
+        `<option value="${group.id}" ${String(state.groupFilter) === String(group.id) ? "selected" : ""}>${escapeHtml(group.name)}</option>`
     ));
-    return `<div class="chips-block">
-        <div class="chips ${state.groupsExpanded ? "" : "collapsed"}" id="groupChips">${chips.join("")}</div>
-        <button type="button" class="chips-toggle hidden" id="groupsToggle">${state.groupsExpanded ? "Свернуть" : "Ещё"}</button>
-    </div>`;
+    return `<select id="groupFilter" class="group-filter">${options.join("")}</select>`;
 }
 
 async function renderHome() {
@@ -172,7 +168,7 @@ async function renderHome() {
     }
 
     if (!inGroup && state.section !== "members" && state.section !== "reels") {
-        body += groupFilterChips();
+        body += groupFilterSelect();
     }
 
     if (state.section === "reminders") {
@@ -183,7 +179,7 @@ async function renderHome() {
     }
 
     if (!inGroup && state.section === "reels") {
-        body += groupFilterChips(true);
+        body += groupFilterSelect(true);
     }
 
     try {
@@ -276,12 +272,13 @@ function bindHome() {
             render();
         };
     });
-    appEl.querySelectorAll("[data-group]").forEach((button) => {
-        button.onclick = () => {
-            state.groupFilter = button.dataset.group;
+    const groupFilter = document.getElementById("groupFilter");
+    if (groupFilter) {
+        groupFilter.onchange = () => {
+            state.groupFilter = groupFilter.value;
             render();
         };
-    });
+    }
     appEl.querySelectorAll("[data-notification]").forEach((card) => {
         card.onclick = () => openNotification(card.dataset.notification);
     });
@@ -291,7 +288,6 @@ function bindHome() {
     appEl.querySelectorAll("[data-reel]").forEach((card) => {
         card.onclick = () => openReel(card.dataset.reel);
     });
-    bindGroupChipsCollapse();
     const newReminder = document.getElementById("newReminder");
     const newFund = document.getElementById("newFund");
     if (newReminder) newReminder.onclick = () => { state.screen = "create-notification"; render(); };
@@ -308,18 +304,6 @@ async function openFundraising(id) {
     state.selected = await api(`/fundraisings/${id}`);
     state.screen = "fundraising";
     render();
-}
-
-function bindGroupChipsCollapse() {
-    const chips = document.getElementById("groupChips");
-    const toggle = document.getElementById("groupsToggle");
-    if (!chips || !toggle) return;
-    const overflowing = chips.scrollHeight > chips.clientHeight + 2;
-    toggle.classList.toggle("hidden", !overflowing && !state.groupsExpanded);
-    toggle.onclick = () => {
-        state.groupsExpanded = !state.groupsExpanded;
-        render();
-    };
 }
 
 async function openReel(id) {
@@ -378,6 +362,7 @@ function renderNotification() {
             <p class="meta">До ${formatDate(item.deadline)}</p>
         </div>
         ${item.can_mark_done ? `<button id="doneBtn">Готово</button>` : ""}
+        ${item.can_cancel ? `<button id="cancelBtn" class="cancel">Отменить</button>` : ""}
         ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ""}
     `;
     const doneBtn = document.getElementById("doneBtn");
@@ -385,6 +370,18 @@ function renderNotification() {
         doneBtn.onclick = async () => {
             try {
                 state.selected = await api(`/notifications/${item.id}/done`, { method: "POST" });
+                state.error = "";
+                render();
+            } catch (error) {
+                showError(error.message);
+            }
+        };
+    }
+    const cancelBtn = document.getElementById("cancelBtn");
+    if (cancelBtn) {
+        cancelBtn.onclick = async () => {
+            try {
+                state.selected = await api(`/notifications/${item.id}/cancel`, { method: "POST" });
                 state.error = "";
                 render();
             } catch (error) {
